@@ -1,0 +1,13 @@
+{
+  "name": "callreciver",
+  "private": true,
+  "description": "Inbound call routing + COD order desk for an e-commerce sales team",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev"
+  }
+}
