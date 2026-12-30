@@ -32,6 +32,8 @@ export type Lead = {
   contactedAt: string | null;
   repliedAt: string | null;
   wonAt: string | null;
+  /** Hides the lead from all outreach. */
+  doNotContact: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -65,6 +67,7 @@ export type LeadPatch = Partial<
     | "dealUpfront"
     | "dealMonthly"
     | "currency"
+    | "doNotContact"
   >
 >;
 
@@ -161,4 +164,21 @@ export function formatMoney(amount: number, currency: string | null): string {
 export function formatDate(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** "2026-12-31" + 3 days -> "2027-01-03" (calendar days, no time zone shift). */
+export function addDays(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+export const FOLLOW_UP_DAYS = 3;
+
+/**
+ * After I mark a message sent: a new lead becomes contacted, and the follow-up is
+ * set 3 days from today. A lead already further along keeps its status (moving it
+ * back would undo stages it reached).
+ */
+export function afterSent(lead: Pick<Lead, "status">, today: string): { status: LeadStatus | null; nextFollowUp: string } {
+  return { status: lead.status === "new" ? "contacted" : null, nextFollowUp: addDays(today, FOLLOW_UP_DAYS) };
 }

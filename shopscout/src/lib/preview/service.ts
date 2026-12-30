@@ -1,15 +1,16 @@
 import "server-only";
 import type { Lead } from "../pipeline";
 import { createClaudeCaller } from "./claude";
-import type { Facts } from "./content";
+import { CopySchema, type Facts } from "./content";
+import type { z } from "zod";
 import type { ModelCaller } from "./writer";
 
 /** Claude when ANTHROPIC_API_KEY is set; otherwise null (the free sample writer is used). */
-export function modelCaller(): ModelCaller | null {
+export function modelCaller(schema: z.ZodType = CopySchema): ModelCaller | null {
   const key = (process.env.ANTHROPIC_API_KEY ?? "").trim();
   if (!key) return null;
   const model = (process.env.CLAUDE_MODEL ?? "").trim() || "claude-sonnet-5-6";
-  return createClaudeCaller(key, model);
+  return createClaudeCaller(key, model, schema);
 }
 
 export function writerMode(): "claude" | "sample" {

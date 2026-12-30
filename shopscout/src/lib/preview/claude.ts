@@ -1,7 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { CopySchema } from "./content";
+import type { z } from "zod";
 import type { ModelCaller } from "./writer";
 
 /**
@@ -9,7 +9,7 @@ import type { ModelCaller } from "./writer";
  * Structured output (Zod) shapes the reply; writer.ts validates it again and checks claims.
  * Refusal fallback ("default" routing) is on, so a safety decline is retried server-side.
  */
-export function createClaudeCaller(apiKey: string, model: string): ModelCaller {
+export function createClaudeCaller(apiKey: string, model: string, schema: z.ZodType): ModelCaller {
   const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
 
   return async ({ system, prompt, feedback }) => {
@@ -18,7 +18,7 @@ export function createClaudeCaller(apiKey: string, model: string): ModelCaller {
       max_tokens: 8000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "medium", format: betaZodOutputFormat(CopySchema) },
+      output_config: { effort: "medium", format: betaZodOutputFormat(schema) },
       system,
       messages: [
         { role: "user", content: prompt },
@@ -29,7 +29,7 @@ export function createClaudeCaller(apiKey: string, model: string): ModelCaller {
     if (response.stop_reason !== "end_turn") {
       throw new Error(`Claude stopped with "${response.stop_reason}"`);
     }
-    if (!response.parsed_output) throw new Error("Claude returned no copy");
+    if (!response.parsed_output) throw new Error("Claude returned nothing usable");
     return response.parsed_output;
   };
 }

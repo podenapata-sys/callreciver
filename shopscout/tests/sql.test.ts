@@ -289,3 +289,36 @@ describe("milestone 3: previews and the public read path", () => {
     });
   });
 });
+
+describe("milestone 4: outreach", () => {
+  it("do_not_contact defaults to false", async () => {
+    await as(ME, async () => {
+      const { rows } = await db.query<{ do_not_contact: boolean }>(`select do_not_contact from leads where place_id = 'ChIJ_m2'`);
+      expect(rows[0].do_not_contact).toBe(false);
+      await db.query(`update leads set do_not_contact = true where place_id = 'ChIJ_m2'`);
+    });
+  });
+
+  it("an outreach entry can be marked sent but cannot move to another lead", async () => {
+    await as(ME, async () => {
+      const lead2 = (
+        await db.query<{ id: string }>(
+          `insert into leads (owner_id, place_id, niche, city, website_state) values ($1, 'ChIJ_m4', 'a', 'b', 'none') returning id`,
+          [ME],
+        )
+      ).rows[0].id;
+      const o = (await db.query<{ id: string }>(`select id from outreach limit 1`)).rows[0].id;
+      await db.query(`update outreach set sent_at = now() where id = $1`, [o]);
+      await expect(db.query(`update outreach set lead_id = $1 where id = $2`, [lead2, o])).rejects.toThrow(/cannot move/);
+    });
+  });
+
+  it("drafts can't be empty", async () => {
+    await as(ME, async () => {
+      const leadId = (await db.query<{ id: string }>(`select id from leads where place_id = 'ChIJ_m4'`)).rows[0].id;
+      await expect(
+        db.query(`insert into outreach (owner_id, lead_id, channel, draft) values ($1, $2, 'email', '')`, [ME, leadId]),
+      ).rejects.toThrow(/outreach_draft_length/);
+    });
+  });
+});

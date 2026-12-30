@@ -129,6 +129,30 @@ export class SupabaseStore implements Store {
     return toOutreach(data);
   }
 
+  async getOutreach(id: string): Promise<Outreach | null> {
+    const { data, error } = await this.db
+      .from("outreach")
+      .select("id, lead_id, channel, draft, sent_at, outcome, created_at")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) {
+      if (error.code === "22P02") return null;
+      throw new Error(`Reading outreach failed: ${error.message}`);
+    }
+    return data ? toOutreach(data) : null;
+  }
+
+  async markOutreachSent(id: string, sentAt: string): Promise<Outreach | null> {
+    const { data, error } = await this.db
+      .from("outreach")
+      .update({ sent_at: sentAt })
+      .eq("id", id)
+      .select("id, lead_id, channel, draft, sent_at, outcome, created_at")
+      .maybeSingle();
+    if (error) throw new Error(`Marking sent failed: ${error.message}`);
+    return data ? toOutreach(data) : null;
+  }
+
   async getPreviewByLead(leadId: string): Promise<Preview | null> {
     const { data, error } = await this.db.from("previews").select(PREVIEW_COLUMNS).eq("lead_id", leadId).maybeSingle();
     if (error) throw new Error(`Reading preview failed: ${error.message}`);
@@ -209,7 +233,7 @@ export class SupabaseStore implements Store {
 }
 
 const LEAD_COLUMNS =
-  "id, place_id, niche, city, status, website_state, verified_name, verified_phone, verified_email, verified_address, verified_services, notes, next_follow_up, deal_upfront, deal_monthly, currency, contacted_at, replied_at, won_at, created_at, updated_at";
+  "id, place_id, niche, city, status, website_state, verified_name, verified_phone, verified_email, verified_address, verified_services, notes, next_follow_up, deal_upfront, deal_monthly, currency, contacted_at, replied_at, won_at, do_not_contact, created_at, updated_at";
 
 const PATCH_COLUMNS: Record<keyof LeadPatch, string> = {
   websiteState: "website_state",
@@ -223,6 +247,7 @@ const PATCH_COLUMNS: Record<keyof LeadPatch, string> = {
   dealUpfront: "deal_upfront",
   dealMonthly: "deal_monthly",
   currency: "currency",
+  doNotContact: "do_not_contact",
 };
 
 type Row = Record<string, unknown>;
@@ -250,6 +275,7 @@ function toLead(r: Row): Lead {
     contactedAt: str(r.contacted_at),
     repliedAt: str(r.replied_at),
     wonAt: str(r.won_at),
+    doNotContact: r.do_not_contact === true,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };

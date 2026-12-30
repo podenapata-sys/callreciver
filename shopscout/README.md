@@ -2,7 +2,7 @@
 
 Private, single-user tool for FutureStack Solutions: find local businesses with no website, save them as leads, and (in later milestones) build preview sites and track the sale. The product spec and rules are in [CLAUDE.md](CLAUDE.md).
 
-**Status: Milestones 1–3 done (Scout, Pipeline, Previews).** Outreach drafting (Milestone 4) is next.
+**Status: Milestones 1–4 done (Scout, Pipeline, Previews, Outreach).** Everything else waits until 2 paying clients are closed (see CLAUDE.md).
 
 ## Run it (free, no keys)
 
@@ -38,7 +38,7 @@ Runs the type check, lint, all tests, then a production build with fake secret v
 ## Going live: Supabase
 
 1. Create a project at supabase.com.
-2. **SQL Editor** → run every file in `supabase/migrations/` in name order (`20261230…_init.sql`, `20261231…_pipeline.sql`, `20270101…_previews.sql`). They create the tables, row level security, the usage guard, the pipeline stage dates and the public preview functions.
+2. **SQL Editor** → run every file in `supabase/migrations/` in name order (`20261230…_init.sql`, `20261231…_pipeline.sql`, `20270101…_previews.sql`, `20270102…_outreach.sql`). They create the tables, row level security, the usage guard, the pipeline stage dates and the public preview functions.
 3. **Authentication → Users → Add user**: create your account with email and password.
 4. **Authentication → Sign In / Providers**: turn off **Allow new users to sign up**, so nobody else can create an account.
 5. **Project Settings → API Keys**: copy the project URL and the **publishable** key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Do not use the secret/service role key there.
@@ -74,3 +74,11 @@ In Google Cloud Console, create two separate keys:
 - **Images**: your own uploads (shrunk to WebP in the browser, file type checked on the server) or stock links from Unsplash or Pexels with a credit. Never Google photos.
 - **Extras, off by default**: a booking button (any `https://` link) and a Botpress chatbot (paste the script links from Botpress; only Botpress hosts are accepted, and it loads only on the public page).
 - Visitors read through three database functions that return one live preview by slug and nothing else; they cannot read any table.
+
+## Outreach
+
+- On a lead, pick **WhatsApp**, **Email** or **Call script** and click **Draft**. Claude (or the free sample writer) writes a short message from your verified fields and the live preview link. Set `AGENCY_SENDER_NAME` so it can sign with your name; otherwise it's a placeholder.
+- Drafts are checked like preview copy (no invented reviews, years, prices and so on), must include the live link, must not mention Google, and must fit the channel (WhatsApp under 700 characters, email with a subject). One retry, then a safe sample message.
+- Edit it, then **Copy**, **Open in mail app** (your verified email), **Open WhatsApp** (your verified phone; local numbers get `DEFAULT_PHONE_COUNTRY_CODE`, default 880) or **Call now**. **The app never sends anything itself.**
+- **Mark as sent** logs the exact text you sent, moves a New lead to Contacted, and sets the follow-up 3 days from today. Leads further along keep their status. You can also **Save as draft** and mark it sent later from the log.
+- **Do not contact** on the lead hides drafting and logging, and the server refuses any send for that lead, even from a page that was already open.

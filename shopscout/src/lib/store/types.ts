@@ -38,6 +38,9 @@ export interface Store {
 
   listOutreach(leadId: string): Promise<Outreach[]>;
   addOutreach(entry: NewOutreach): Promise<Outreach>;
+  getOutreach(id: string): Promise<Outreach | null>;
+  /** Sets sent_at on a logged draft. */
+  markOutreachSent(id: string, sentAt: string): Promise<Outreach | null>;
 
   /** One preview per lead. */
   getPreviewByLead(leadId: string): Promise<Preview | null>;

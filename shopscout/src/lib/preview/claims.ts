@@ -19,25 +19,21 @@ const RULES: { rule: string; re: RegExp }[] = [
 
 export type Violation = { rule: string; text: string; field: string };
 
-function factsText(f: Facts): string {
-  return [f.name, f.phone, f.email, f.address, f.services, f.niche, f.city].filter(Boolean).join(" \n ").toLowerCase();
+function factsText(f: Facts, extraKnown: string[]): string {
+  return [f.name, f.phone, f.email, f.address, f.services, f.niche, f.city, ...extraKnown]
+    .filter(Boolean)
+    .join(" \n ")
+    .toLowerCase();
 }
 
-/** Lists every invented-looking claim in the copy. Text inside [[placeholders]] is ignored. */
-export function findViolations(copy: Copy, facts: Facts): Violation[] {
-  const known = factsText(facts);
+/**
+ * Lists every invented-looking claim in the given text fields. Text inside
+ * [[placeholders]] is ignored. `extraKnown` is text that may appear freely
+ * (for outreach: my preview link, my name, my agency's name).
+ */
+export function checkTexts(fields: [string, string][], facts: Facts, extraKnown: string[] = []): Violation[] {
+  const known = factsText(facts, extraKnown);
   const knownDigits = known.replace(/\D/g, " ");
-  const fields: [string, string][] = [
-    ["headline", copy.headline],
-    ["subheadline", copy.subheadline],
-    ["about", copy.about],
-    ["callToAction", copy.callToAction],
-    ...copy.services.flatMap((s, i): [string, string][] => [
-      [`services[${i}].title`, s.title],
-      [`services[${i}].description`, s.description],
-    ]),
-  ];
-
   const out: Violation[] = [];
   for (const [field, raw] of fields) {
     const text = raw.replace(PLACEHOLDER_RE, " ");
@@ -46,11 +42,28 @@ export function findViolations(copy: Copy, facts: Facts): Violation[] {
         if (!known.includes(m[0].toLowerCase().trim())) out.push({ rule, text: m[0], field });
       }
     }
-    // Any number in the copy must come from my facts (blocks invented counts, years, prices).
+    // Any number must come from my facts (blocks invented counts, years, prices).
     for (const m of text.matchAll(/\d[\d,.]*/g)) {
       const digits = m[0].replace(/\D/g, "");
       if (digits && !knownDigits.split(/\s+/).some((d) => d.includes(digits))) out.push({ rule: "numbers not in my facts", text: m[0], field });
     }
   }
   return out;
+}
+
+/** Website copy check. */
+export function findViolations(copy: Copy, facts: Facts): Violation[] {
+  return checkTexts(
+    [
+      ["headline", copy.headline],
+      ["subheadline", copy.subheadline],
+      ["about", copy.about],
+      ["callToAction", copy.callToAction],
+      ...copy.services.flatMap((s, i): [string, string][] => [
+        [`services[${i}].title`, s.title],
+        [`services[${i}].description`, s.description],
+      ]),
+    ],
+    facts,
+  );
 }

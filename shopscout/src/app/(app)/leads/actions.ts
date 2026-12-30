@@ -1,7 +1,8 @@
 "use server";
 
 import { z } from "zod";
-import { LEAD_STATUSES, OUTREACH_CHANNELS, type Lead, type Outreach } from "@/lib/pipeline";
+import { appTimeZone } from "@/lib/config";
+import { afterSent, LEAD_STATUSES, OUTREACH_CHANNELS, todayIn, type Lead, type Outreach } from "@/lib/pipeline";
 import { requireViewer } from "@/lib/session";
 import { WEBSITE_STATES } from "@/lib/website-state";
 
@@ -102,14 +103,26 @@ const OutreachInput = z.object({
   outcome: optText(1000),
 });
 
-export async function addOutreachAction(input: z.input<typeof OutreachInput>): Promise<Result<Outreach>> {
+export async function addOutreachAction(
+  input: z.input<typeof OutreachInput>,
+): Promise<{ ok: true; data: Outreach; lead: Lead } | { ok: false; error: string }> {
   const parsed = OutreachInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid entry" };
 
   const { store } = await requireViewer();
-  if (!(await store.getLead(parsed.data.leadId))) return { ok: false, error: "Lead not found" };
+  const lead = await store.getLead(parsed.data.leadId);
+  if (!lead) return { ok: false, error: "Lead not found" };
+  if (lead.doNotContact) return { ok: false, error: "This lead is marked Do not contact." };
   try {
-    return { ok: true, data: await store.addOutreach(parsed.data) };
+    const data = await store.addOutreach(parsed.data);
+    let updated = lead;
+    if (data.sentAt) {
+      // Logging a sent message counts as marking it sent: contacted + follow-up in 3 days.
+      const next = afterSent(lead, todayIn(appTimeZone()));
+      if (next.status) updated = (await store.setLeadStatus(lead.id, next.status)) ?? updated;
+      updated = (await store.updateLead(lead.id, { nextFollowUp: next.nextFollowUp })) ?? updated;
+    }
+    return { ok: true, data, lead: updated };
   } catch (err) {
     console.error("addOutreachAction failed:", err instanceof Error ? err.message : err);
     return { ok: false, error: "Could not log the message." };

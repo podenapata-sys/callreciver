@@ -5,9 +5,9 @@ import { appTimeZone } from "@/lib/config";
 import { todayIn } from "@/lib/pipeline";
 import { effectiveState } from "@/lib/preview/content";
 import { requireViewer } from "@/lib/session";
+import { writerMode } from "@/lib/preview/service";
 import { GoogleDetails } from "./google-details";
 import { LeadWorkspace } from "./lead-workspace";
-import { OutreachLog } from "./outreach-log";
 
 export const metadata = { title: "Lead · ShopScout" };
 
@@ -40,23 +40,26 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
             </Suspense>
           </section>
         }
+        previewSection={
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white p-4">
+          <div>
+            <h2 className="text-sm font-semibold">Preview site</h2>
+            <p className="text-xs text-muted">
+              {preview
+                ? { draft: "Draft, not published yet.", live: `Live · ${preview.viewCount} view${preview.viewCount === 1 ? "" : "s"}`, expired: "Expired. Extend it from the editor." }[effectiveState(preview)]
+                : "No preview yet."}
+            </p>
+          </div>
+          <Link href={`/leads/${lead.id}/preview`} prefetch={false} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover">
+            {preview ? "Open editor" : "Create preview"}
+          </Link>
+        </section>
+        }
+        outreach={outreach}
+        writer={writerMode()}
+        countryCode={(process.env.DEFAULT_PHONE_COUNTRY_CODE ?? "").trim() || "880"}
+        timeZone={tz}
       />
-
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white p-4">
-        <div>
-          <h2 className="text-sm font-semibold">Preview site</h2>
-          <p className="text-xs text-muted">
-            {preview
-              ? { draft: "Draft, not published yet.", live: `Live · ${preview.viewCount} view${preview.viewCount === 1 ? "" : "s"}`, expired: "Expired. Extend it from the editor." }[effectiveState(preview)]
-              : "No preview yet."}
-          </p>
-        </div>
-        <Link href={`/leads/${lead.id}/preview`} prefetch={false} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover">
-          {preview ? "Open editor" : "Create preview"}
-        </Link>
-      </section>
-
-      <OutreachLog leadId={lead.id} initial={outreach} timeZone={tz} />
     </div>
   );
 }

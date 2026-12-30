@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { appTimeZone } from "@/lib/config";
 import { leadTitle } from "@/lib/pipeline";
 import { suggestTemplate } from "@/lib/preview/content";
 import { writerMode } from "@/lib/preview/service";
+import { requestOrigin } from "@/lib/origin";
 import { requireViewer } from "@/lib/session";
 import { PreviewEditor } from "./preview-editor";
 
@@ -17,9 +17,7 @@ export default async function PreviewEditorPage({ params }: PageProps<"/leads/[i
   if (!lead) notFound();
   const preview = await store.getPreviewByLead(lead.id);
 
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const origin = await requestOrigin();
 
   const missing = [
     !lead.verifiedName && "business name",
@@ -39,7 +37,7 @@ export default async function PreviewEditorPage({ params }: PageProps<"/leads/[i
         suggested={suggestTemplate(lead.niche)}
         writer={writerMode()}
         missingFacts={missing}
-        origin={`${proto}://${host}`}
+        origin={origin}
         timeZone={appTimeZone()}
       />
     </div>

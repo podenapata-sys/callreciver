@@ -63,6 +63,9 @@ function Card({ lead, today, onChanged }: { lead: Lead; today: string; onChanged
         <span className="sr-only">website: </span>
         <span style={{ color: STATE_STYLE[lead.websiteState].pin }}>{WEBSITE_STATE_LABEL[lead.websiteState]}</span>
       </div>
+      {lead.doNotContact && (
+        <span className="mt-1 inline-block rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800">Do not contact</span>
+      )}
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
         <dt className="text-muted">Follow-up</dt>
         <dd className={overdue ? "font-semibold text-red-700" : ""}>

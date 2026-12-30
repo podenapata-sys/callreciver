@@ -41,6 +41,7 @@ function normalizeLead(raw: Partial<Lead> & Pick<Lead, "id" | "placeId" | "niche
     contactedAt: null,
     repliedAt: null,
     wonAt: null,
+    doNotContact: false,
     updatedAt: created,
     ...raw,
     createdAt: created,
@@ -178,6 +179,21 @@ export class LocalFileStore implements Store, PublicReader {
       data.outreach.push(row);
       this.write(data);
       return row;
+    });
+  }
+
+  getOutreach(id: string): Promise<Outreach | null> {
+    return this.exclusive(() => this.read().outreach.find((o) => o.id === id) ?? null);
+  }
+
+  markOutreachSent(id: string, sentAt: string): Promise<Outreach | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const o = data.outreach.find((x) => x.id === id);
+      if (!o) return null;
+      o.sentAt = sentAt;
+      this.write(data);
+      return o;
     });
   }
 
