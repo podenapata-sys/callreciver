@@ -1,13 +1,38 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { currentMonth, type ConsumeResult, type NewLead, type Store, type UsageService } from "./types";
+import { applyStatusChange, type Lead, type LeadPatch, type LeadStatus, type Outreach } from "../pipeline";
+import { currentMonth, type ConsumeResult, type NewLead, type NewOutreach, type Store, type UsageService } from "./types";
 
-type LocalLead = NewLead & { id: string; status: "new"; createdAt: string };
 type LocalData = {
-  leads: LocalLead[];
+  leads: Lead[];
+  outreach: Outreach[];
   apiUsage: { month: string; service: UsageService; requestCount: number }[];
 };
+
+/** Fills in fields added after a lead was first written (older local files). */
+function normalizeLead(raw: Partial<Lead> & Pick<Lead, "id" | "placeId" | "niche" | "city" | "websiteState">): Lead {
+  const created = raw.createdAt ?? new Date(0).toISOString();
+  return {
+    status: "new",
+    verifiedName: null,
+    verifiedPhone: null,
+    verifiedEmail: null,
+    verifiedAddress: null,
+    verifiedServices: null,
+    notes: null,
+    nextFollowUp: null,
+    dealUpfront: null,
+    dealMonthly: null,
+    currency: null,
+    contactedAt: null,
+    repliedAt: null,
+    wonAt: null,
+    updatedAt: created,
+    ...raw,
+    createdAt: created,
+  };
+}
 
 /**
  * Development-only store: a JSON file, used when Supabase is not configured.
@@ -23,8 +48,13 @@ export class LocalFileStore implements Store {
   ) {}
 
   private read(): LocalData {
-    if (!fs.existsSync(this.file)) return { leads: [], apiUsage: [] };
-    return JSON.parse(fs.readFileSync(this.file, "utf8")) as LocalData;
+    if (!fs.existsSync(this.file)) return { leads: [], outreach: [], apiUsage: [] };
+    const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<LocalData>;
+    return {
+      leads: (raw.leads ?? []).map(normalizeLead),
+      outreach: raw.outreach ?? [],
+      apiUsage: raw.apiUsage ?? [],
+    };
   }
 
   private write(data: LocalData) {
@@ -69,7 +99,8 @@ export class LocalFileStore implements Store {
     return this.exclusive(() => {
       const data = this.read();
       if (data.leads.some((l) => l.placeId === lead.placeId)) return { created: false };
-      data.leads.push({ ...lead, id: crypto.randomUUID(), status: "new", createdAt: this.now().toISOString() });
+      const ts = this.now().toISOString();
+      data.leads.push(normalizeLead({ ...lead, id: crypto.randomUUID(), createdAt: ts, updatedAt: ts }));
       this.write(data);
       return { created: true };
     });
@@ -82,7 +113,56 @@ export class LocalFileStore implements Store {
     });
   }
 
-  /** For tests and the dev page. */
+  listLeads(): Promise<Lead[]> {
+    return this.exclusive(() => this.read().leads);
+  }
+
+  getLead(id: string): Promise<Lead | null> {
+    return this.exclusive(() => this.read().leads.find((l) => l.id === id) ?? null);
+  }
+
+  updateLead(id: string, patch: LeadPatch): Promise<Lead | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const lead = data.leads.find((l) => l.id === id);
+      if (!lead) return null;
+      Object.assign(lead, patch, { updatedAt: this.now().toISOString() });
+      this.write(data);
+      return lead;
+    });
+  }
+
+  setLeadStatus(id: string, status: LeadStatus, now: Date = this.now()): Promise<Lead | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const lead = data.leads.find((l) => l.id === id);
+      if (!lead) return null;
+      Object.assign(lead, applyStatusChange(lead, status, now), { updatedAt: now.toISOString() });
+      this.write(data);
+      return lead;
+    });
+  }
+
+  listOutreach(leadId: string): Promise<Outreach[]> {
+    return this.exclusive(() =>
+      this.read()
+        .outreach.filter((o) => o.leadId === leadId)
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+    );
+  }
+
+  addOutreach(entry: NewOutreach): Promise<Outreach> {
+    return this.exclusive(() => {
+      const data = this.read();
+      if (!data.leads.some((l) => l.id === entry.leadId)) throw new Error("Lead not found");
+      const row: Outreach = { ...entry, id: crypto.randomUUID(), createdAt: this.now().toISOString() };
+      data.outreach.push(row);
+      this.write(data);
+      return row;
+    });
+  }
+
+  /** For tests. */
   countLeads(): Promise<number> {
     return this.exclusive(() => this.read().leads.length);
   }

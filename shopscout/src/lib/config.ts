@@ -37,3 +37,14 @@ export function monthlySearchLimit(): number {
   const n = Number(clean(process.env.MONTHLY_SEARCH_LIMIT) || "900");
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 900;
 }
+
+/** Time zone used for "today" (follow-ups and overdue). Default Asia/Dhaka. */
+export function appTimeZone(): string {
+  const tz = clean(process.env.APP_TIMEZONE) || "Asia/Dhaka";
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return tz;
+  } catch {
+    return "Asia/Dhaka";
+  }
+}
