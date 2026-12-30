@@ -190,3 +190,102 @@ describe("milestone 2 migration", () => {
     });
   });
 });
+
+describe("milestone 3: previews and the public read path", () => {
+  const content = { headline: "Hi", businessName: "Brightsmile" };
+  let leadId = "";
+  let previewId = "";
+  const slug = "AbCdEfGhIjKlMnOpQrStUv";
+
+  it("setup: a lead with a draft preview and an image", async () => {
+    await as(ME, async () => {
+      leadId = (await db.query<{ id: string }>(`select id from leads where place_id = 'ChIJ_m2'`)).rows[0].id;
+      previewId = (
+        await db.query<{ id: string }>(
+          `insert into previews (owner_id, lead_id, slug, template, content) values ($1, $2, $3, 'clinic', $4) returning id`,
+          [ME, leadId, slug, JSON.stringify(content)],
+        )
+      ).rows[0].id;
+      await db.query(`insert into preview_images (owner_id, preview_id, mime, bytes) values ($1, $2, 'image/webp', '\\x52494646')`, [ME, previewId]);
+    });
+  });
+
+  it("one preview per lead, slug must look random, template must be known", async () => {
+    await as(ME, async () => {
+      await expect(
+        db.query(`insert into previews (owner_id, lead_id, slug, template) values ($1, $2, 'ZZZZZZZZZZZZZZZZZZZZZZ', 'clinic')`, [ME, leadId]),
+      ).rejects.toThrow(/previews_one_per_lead/);
+      await expect(db.query(`update previews set slug = 'short' where id = $1`, [previewId])).rejects.toThrow(/slug_format/);
+      await expect(db.query(`update previews set template = 'casino' where id = $1`, [previewId])).rejects.toThrow(/template_check/);
+    });
+  });
+
+  async function asAnon<T>(fn: () => Promise<T>): Promise<T> {
+    await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    await db.exec(`set role anon`);
+    try {
+      return await fn();
+    } finally {
+      await db.exec(`reset role`);
+    }
+  }
+  const pub = () => db.query<{ p: unknown }>(`select get_public_preview($1) as p`, [slug]);
+  const img = async () => {
+    await db.exec(`reset role`);
+    const id = (await db.query<{ id: string }>(`select id from preview_images limit 1`)).rows[0].id;
+    await db.exec(`set role anon`);
+    return db.query(`select * from get_public_preview_image($1, $2)`, [slug, id]);
+  };
+
+  it("anon cannot read tables directly", async () => {
+    await asAnon(async () => {
+      await expect(db.query(`select * from previews`)).rejects.toThrow(/permission denied/);
+      await expect(db.query(`select * from preview_images`)).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  it("drafts are invisible to the public", async () => {
+    const imgId = (await db.query<{ id: string }>(`select id from preview_images limit 1`)).rows[0].id;
+    await asAnon(async () => {
+      expect((await pub()).rows[0].p).toBeNull();
+      expect((await db.query(`select * from get_public_preview_image($1, $2)`, [slug, imgId])).rows).toHaveLength(0);
+    });
+  });
+
+  it("live previews return template, content and images; views are counted", async () => {
+    await as(ME, () => db.query(`update previews set status = 'live', expires_at = now() + interval '7 days' where id = $1`, [previewId]));
+    const imgId = (await db.query<{ id: string }>(`select id from preview_images limit 1`)).rows[0].id;
+    await asAnon(async () => {
+      expect((await pub()).rows[0].p).toEqual({ state: "live", template: "clinic", content });
+      expect((await db.query(`select mime from get_public_preview_image($1, $2)`, [slug, imgId])).rows).toEqual([{ mime: "image/webp" }]);
+      await db.query(`select record_preview_view($1)`, [slug]);
+      await db.query(`select record_preview_view($1)`, [slug]);
+    });
+    const { rows } = await db.query<{ view_count: number }>(`select view_count from previews where id = $1`, [previewId]);
+    expect(rows[0].view_count).toBe(2);
+  });
+
+  it("after expires_at the public sees only 'expired', and no images", async () => {
+    await as(ME, () => db.query(`update previews set expires_at = now() - interval '1 second' where id = $1`, [previewId]));
+    await asAnon(async () => {
+      expect((await pub()).rows[0].p).toEqual({ state: "expired" });
+      expect((await img()).rows).toHaveLength(0);
+      await db.query(`select record_preview_view($1)`, [slug]);
+    });
+    const { rows } = await db.query<{ view_count: number }>(`select view_count from previews where id = $1`, [previewId]);
+    expect(rows[0].view_count).toBe(2);
+  });
+
+  it("unknown slugs return null", async () => {
+    await asAnon(async () => {
+      expect((await db.query<{ p: unknown }>(`select get_public_preview('nope') as p`)).rows).toEqual([{ p: null }]);
+    });
+  });
+
+  it("another account cannot see my previews or images", async () => {
+    await as(OTHER, async () => {
+      expect((await db.query(`select * from previews`)).rows).toHaveLength(0);
+      expect((await db.query(`select * from preview_images`)).rows).toHaveLength(0);
+    });
+  });
+});

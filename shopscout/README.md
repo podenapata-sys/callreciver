@@ -2,7 +2,7 @@
 
 Private, single-user tool for FutureStack Solutions: find local businesses with no website, save them as leads, and (in later milestones) build preview sites and track the sale. The product spec and rules are in [CLAUDE.md](CLAUDE.md).
 
-**Status: Milestones 1 (Scout) and 2 (Pipeline) done.** Previews (Milestone 3) and outreach drafting (Milestone 4) are next.
+**Status: Milestones 1–3 done (Scout, Pipeline, Previews).** Outreach drafting (Milestone 4) is next.
 
 ## Run it (free, no keys)
 
@@ -22,6 +22,7 @@ Open http://localhost:3000. With no keys set, the app runs in two free modes at 
 |---|---|
 | `GOOGLE_PLACES_KEY` | **Sample data mode.** Any search returns the same 25 invented businesses, in 3 pages. Sample searches have their own counter and never touch your real quota. |
 | `NEXT_PUBLIC_GOOGLE_MAPS_KEY` | A plain placeholder map, labelled "Sample data · not Google Maps". |
+| `ANTHROPIC_API_KEY` | **Sample copy writer.** Previews are filled from your verified fields with highlighted placeholders, at no cost. |
 | Supabase URL + key | **Local dev database.** Leads and usage are saved to `.data/local-db.json`, with no login. Works only in `npm run dev`; a production server refuses to start pages without Supabase. |
 
 Reset the local database: delete the `.data` folder.
@@ -37,7 +38,7 @@ Runs the type check, lint, all tests, then a production build with fake secret v
 ## Going live: Supabase
 
 1. Create a project at supabase.com.
-2. **SQL Editor** → run every file in `supabase/migrations/` in name order (`20261230…_init.sql`, then `20261231…_pipeline.sql`). They create the tables, row level security, the usage guard and the pipeline stage dates.
+2. **SQL Editor** → run every file in `supabase/migrations/` in name order (`20261230…_init.sql`, `20261231…_pipeline.sql`, `20270101…_previews.sql`). They create the tables, row level security, the usage guard, the pipeline stage dates and the public preview functions.
 3. **Authentication → Users → Add user**: create your account with email and password.
 4. **Authentication → Sign In / Providers**: turn off **Allow new users to sign up**, so nobody else can create an account.
 5. **Project Settings → API Keys**: copy the project URL and the **publishable** key into `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Do not use the secret/service role key there.
@@ -62,3 +63,14 @@ In Google Cloud Console, create two separate keys:
 - **Lead page**: live Google details, "Verified by me" fields, follow-up date, notes, deal value, website state (set `Weak` by hand here), and a manual outreach log.
 - **Numbers** (all time): a lead counts as contacted or replied once it reaches that stage, even if it is lost later. Moving a lead back below a stage undoes it, so a mis-click doesn't inflate the count. Revenue adds up won deals only, per currency.
 - "Today" uses `APP_TIMEZONE` (default `Asia/Dhaka`).
+
+## Previews
+
+- From a lead, **Create preview** → pick a template (clinic, restaurant, local service) → **Generate preview**.
+- **Claude writes only the copy**, from your "Verified by me" fields and the search niche and city. It never sees Google data or your private notes. Contact details are copied from your verified fields by code, not written by Claude.
+- Model: `CLAUDE_MODEL` (default `claude-sonnet-5-6`). Structured output with Zod, then a second Zod check plus an invented-claims check (reviews, awards, prices, staff names, qualifications, years in business, medical claims, superlatives, and any number not in your facts). If a reply fails, Claude gets one retry with the reasons; if that fails too, safe template copy is used. Refusal fallback is on (`server-side-fallback-2026-07-01`, `fallbacks: "default"`).
+- **Placeholders** look like `[[ADD: opening hours]]` and are highlighted in yellow. **Publish is blocked** until every one is filled or removed, every image has alt text, and any turned-on extra has a valid link.
+- **Public link** `/p/<random slug>`, live for 7 days, then an "expired, contact us" page (set `AGENCY_CONTACT_EMAIL` / `AGENCY_CONTACT_PHONE`). **Extend 7 days** or **Take offline** from the editor. Links are `noindex` (meta tag and `X-Robots-Tag` header) and every page carries the bar "Concept design by FutureStack Solutions. Not the official website of this business."
+- **Images**: your own uploads (shrunk to WebP in the browser, file type checked on the server) or stock links from Unsplash or Pexels with a credit. Never Google photos.
+- **Extras, off by default**: a booking button (any `https://` link) and a Botpress chatbot (paste the script links from Botpress; only Botpress hosts are accepted, and it loads only on the public page).
+- Visitors read through three database functions that return one live preview by slug and nothing else; they cannot read any table.

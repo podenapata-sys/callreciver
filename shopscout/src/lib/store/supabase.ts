@@ -1,7 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { applyStatusChange, type Lead, type LeadPatch, type LeadStatus, type Outreach } from "../pipeline";
-import type { ConsumeResult, NewLead, NewOutreach, Store, UsageService } from "./types";
+import crypto from "node:crypto";
+import { ContentSchema, type Preview, type PreviewContent, type Template } from "../preview/content";
+import type { ConsumeResult, NewLead, NewOutreach, PublicPreview, PublicReader, Store, UploadMime, UsageService } from "./types";
 import { currentMonth } from "./types";
 
 /**
@@ -126,6 +128,84 @@ export class SupabaseStore implements Store {
     if (error) throw new Error(`Logging outreach failed: ${error.message}`);
     return toOutreach(data);
   }
+
+  async getPreviewByLead(leadId: string): Promise<Preview | null> {
+    const { data, error } = await this.db.from("previews").select(PREVIEW_COLUMNS).eq("lead_id", leadId).maybeSingle();
+    if (error) throw new Error(`Reading preview failed: ${error.message}`);
+    return data ? toPreview(data) : null;
+  }
+
+  async getPreview(id: string): Promise<Preview | null> {
+    const { data, error } = await this.db.from("previews").select(PREVIEW_COLUMNS).eq("id", id).maybeSingle();
+    if (error) {
+      if (error.code === "22P02") return null;
+      throw new Error(`Reading preview failed: ${error.message}`);
+    }
+    return data ? toPreview(data) : null;
+  }
+
+  async createPreview(input: { leadId: string; template: Template; content: PreviewContent }): Promise<Preview> {
+    const { data, error } = await this.db
+      .from("previews")
+      .insert({
+        owner_id: this.ownerId,
+        lead_id: input.leadId,
+        slug: crypto.randomBytes(16).toString("base64url"),
+        template: input.template,
+        content: input.content,
+        status: "draft",
+      })
+      .select(PREVIEW_COLUMNS)
+      .single();
+    if (error) throw new Error(error.code === "23505" ? "This lead already has a preview" : `Creating preview failed: ${error.message}`);
+    return toPreview(data);
+  }
+
+  async savePreview(id: string, input: { template: Template; content: PreviewContent }): Promise<Preview | null> {
+    const { data, error } = await this.db
+      .from("previews")
+      .update({ template: input.template, content: input.content })
+      .eq("id", id)
+      .select(PREVIEW_COLUMNS)
+      .maybeSingle();
+    if (error) throw new Error(`Saving preview failed: ${error.message}`);
+    return data ? toPreview(data) : null;
+  }
+
+  async setPreviewStatus(id: string, status: "draft" | "live", expiresAt: string | null): Promise<Preview | null> {
+    const { data, error } = await this.db
+      .from("previews")
+      .update({ status, expires_at: expiresAt })
+      .eq("id", id)
+      .select(PREVIEW_COLUMNS)
+      .maybeSingle();
+    if (error) throw new Error(`Publishing failed: ${error.message}`);
+    return data ? toPreview(data) : null;
+  }
+
+  async addUpload(previewId: string, file: { mime: UploadMime; bytes: Buffer }): Promise<{ id: string }> {
+    const { data, error } = await this.db
+      .from("preview_images")
+      .insert({ owner_id: this.ownerId, preview_id: previewId, mime: file.mime, bytes: toByteaHex(file.bytes) })
+      .select("id")
+      .single();
+    if (error) throw new Error(`Upload failed: ${error.message}`);
+    return { id: String(data.id) };
+  }
+
+  async getUpload(id: string): Promise<{ mime: UploadMime; bytes: Buffer } | null> {
+    const { data, error } = await this.db.from("preview_images").select("mime, bytes").eq("id", id).maybeSingle();
+    if (error) {
+      if (error.code === "22P02") return null;
+      throw new Error(`Reading image failed: ${error.message}`);
+    }
+    return data ? { mime: data.mime as UploadMime, bytes: fromBytea(data.bytes) } : null;
+  }
+
+  async deleteUpload(id: string): Promise<void> {
+    const { error } = await this.db.from("preview_images").delete().eq("id", id);
+    if (error && error.code !== "22P02") throw new Error(`Deleting image failed: ${error.message}`);
+  }
 }
 
 const LEAD_COLUMNS =
@@ -185,4 +265,64 @@ function toOutreach(r: Row): Outreach {
     outcome: str(r.outcome),
     createdAt: String(r.created_at),
   };
+}
+
+/**
+ * Public reader for /p/[slug]: publishable key, no session, and only the three
+ * security-definer functions. It cannot read any table directly.
+ */
+export class SupabasePublicReader implements PublicReader {
+  constructor(private readonly db: SupabaseClient) {}
+
+  async getPublicPreview(slug: string): Promise<PublicPreview | null> {
+    const { data, error } = await this.db.rpc("get_public_preview", { p_slug: slug });
+    if (error) throw new Error(`Reading preview failed: ${error.message}`);
+    if (!data) return null;
+    const row = data as { state: string; template?: Template; content?: unknown };
+    if (row.state === "expired") return { state: "expired" };
+    const content = ContentSchema.safeParse(row.content);
+    if (row.state !== "live" || !content.success || !row.template) return null;
+    return { state: "live", template: row.template, content: content.data };
+  }
+
+  async getPublicImage(slug: string, imageId: string): Promise<{ mime: UploadMime; bytes: Buffer } | null> {
+    const { data, error } = await this.db.rpc("get_public_preview_image", { p_slug: slug, p_image_id: imageId });
+    if (error) {
+      if (error.code === "22P02") return null;
+      throw new Error(`Reading image failed: ${error.message}`);
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as { mime: string; bytes: unknown } | undefined;
+    return row ? { mime: row.mime as UploadMime, bytes: fromBytea(row.bytes) } : null;
+  }
+
+  async recordView(slug: string): Promise<void> {
+    await this.db.rpc("record_preview_view", { p_slug: slug });
+  }
+}
+
+const PREVIEW_COLUMNS = "id, lead_id, slug, template, content, status, expires_at, view_count, last_viewed_at, created_at, updated_at";
+
+function toPreview(r: Row): Preview {
+  return {
+    id: String(r.id),
+    leadId: String(r.lead_id),
+    slug: String(r.slug),
+    template: r.template as Template,
+    content: ContentSchema.parse(r.content),
+    status: r.status as Preview["status"],
+    expiresAt: str(r.expires_at),
+    viewCount: Number(r.view_count ?? 0),
+    lastViewedAt: str(r.last_viewed_at),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+/** PostgREST sends and returns bytea as a "\\x..." hex string. */
+export function toByteaHex(bytes: Buffer): string {
+  return `\\x${bytes.toString("hex")}`;
+}
+export function fromBytea(v: unknown): Buffer {
+  const s = String(v ?? "");
+  return s.startsWith("\\x") ? Buffer.from(s.slice(2), "hex") : Buffer.from(s, "base64");
 }

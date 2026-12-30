@@ -1,5 +1,6 @@
 import type { WebsiteState } from "../website-state";
 import type { Lead, LeadPatch, LeadStatus, Outreach, OutreachChannel } from "../pipeline";
+import type { Preview, PreviewContent, Template } from "../preview/content";
 
 /** api_usage.service values. Sample searches have their own bucket so testing never eats real quota. */
 export const PLACES_SERVICES = ["places_text_search", "places_details"] as const;
@@ -37,6 +38,29 @@ export interface Store {
 
   listOutreach(leadId: string): Promise<Outreach[]>;
   addOutreach(entry: NewOutreach): Promise<Outreach>;
+
+  /** One preview per lead. */
+  getPreviewByLead(leadId: string): Promise<Preview | null>;
+  getPreview(id: string): Promise<Preview | null>;
+  createPreview(input: { leadId: string; template: Template; content: PreviewContent }): Promise<Preview>;
+  savePreview(id: string, input: { template: Template; content: PreviewContent }): Promise<Preview | null>;
+  /** live with an expiry date, or back to draft. */
+  setPreviewStatus(id: string, status: "draft" | "live", expiresAt: string | null): Promise<Preview | null>;
+
+  addUpload(previewId: string, file: { mime: UploadMime; bytes: Buffer }): Promise<{ id: string }>;
+  getUpload(id: string): Promise<{ mime: UploadMime; bytes: Buffer } | null>;
+  deleteUpload(id: string): Promise<void>;
+}
+
+export type UploadMime = "image/webp" | "image/jpeg" | "image/png";
+
+export type PublicPreview = { state: "live"; template: Template; content: PreviewContent } | { state: "expired" };
+
+/** The only read path for anonymous visitors: one live preview by slug, nothing else. */
+export interface PublicReader {
+  getPublicPreview(slug: string): Promise<PublicPreview | null>;
+  getPublicImage(slug: string, imageId: string): Promise<{ mime: UploadMime; bytes: Buffer } | null>;
+  recordView(slug: string): Promise<void>;
 }
 
 export type NewOutreach = {

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { appTimeZone } from "@/lib/config";
 import { todayIn } from "@/lib/pipeline";
+import { effectiveState } from "@/lib/preview/content";
 import { requireViewer } from "@/lib/session";
 import { GoogleDetails } from "./google-details";
 import { LeadWorkspace } from "./lead-workspace";
@@ -16,7 +17,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
   const lead = await store.getLead(id);
   if (!lead) notFound();
 
-  const outreach = await store.listOutreach(lead.id);
+  const [outreach, preview] = await Promise.all([store.listOutreach(lead.id), store.getPreviewByLead(lead.id)]);
   const tz = appTimeZone();
   const today = todayIn(tz);
 
@@ -41,9 +42,18 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
         }
       />
 
-      <section className="rounded-lg border border-dashed border-line bg-white p-4">
-        <h2 className="text-sm font-semibold">Preview site</h2>
-        <p className="text-xs text-muted">Coming in Milestone 3.</p>
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white p-4">
+        <div>
+          <h2 className="text-sm font-semibold">Preview site</h2>
+          <p className="text-xs text-muted">
+            {preview
+              ? { draft: "Draft, not published yet.", live: `Live · ${preview.viewCount} view${preview.viewCount === 1 ? "" : "s"}`, expired: "Expired. Extend it from the editor." }[effectiveState(preview)]
+              : "No preview yet."}
+          </p>
+        </div>
+        <Link href={`/leads/${lead.id}/preview`} prefetch={false} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover">
+          {preview ? "Open editor" : "Create preview"}
+        </Link>
       </section>
 
       <OutreachLog leadId={lead.id} initial={outreach} timeZone={tz} />

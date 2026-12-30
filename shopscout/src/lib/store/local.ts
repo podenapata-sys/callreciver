@@ -2,11 +2,24 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { applyStatusChange, type Lead, type LeadPatch, type LeadStatus, type Outreach } from "../pipeline";
-import { currentMonth, type ConsumeResult, type NewLead, type NewOutreach, type Store, type UsageService } from "./types";
+import { effectiveState, type Preview, type PreviewContent, type Template } from "../preview/content";
+import {
+  currentMonth,
+  type ConsumeResult,
+  type NewLead,
+  type NewOutreach,
+  type PublicPreview,
+  type PublicReader,
+  type Store,
+  type UploadMime,
+  type UsageService,
+} from "./types";
 
 type LocalData = {
   leads: Lead[];
   outreach: Outreach[];
+  previews: Preview[];
+  previewImages: { id: string; previewId: string; mime: UploadMime }[];
   apiUsage: { month: string; service: UsageService; requestCount: number }[];
 };
 
@@ -39,7 +52,11 @@ function normalizeLead(raw: Partial<Lead> & Pick<Lead, "id" | "placeId" | "niche
  * No login, no row level security, so it refuses to run in production.
  * Calls are serialised in-process so the usage check-and-count is atomic here.
  */
-export class LocalFileStore implements Store {
+export function newSlug(): string {
+  return crypto.randomBytes(16).toString("base64url"); // 128 bits, unguessable
+}
+
+export class LocalFileStore implements Store, PublicReader {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -48,11 +65,13 @@ export class LocalFileStore implements Store {
   ) {}
 
   private read(): LocalData {
-    if (!fs.existsSync(this.file)) return { leads: [], outreach: [], apiUsage: [] };
+    if (!fs.existsSync(this.file)) return { leads: [], outreach: [], previews: [], previewImages: [], apiUsage: [] };
     const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<LocalData>;
     return {
       leads: (raw.leads ?? []).map(normalizeLead),
       outreach: raw.outreach ?? [],
+      previews: raw.previews ?? [],
+      previewImages: raw.previewImages ?? [],
       apiUsage: raw.apiUsage ?? [],
     };
   }
@@ -159,6 +178,131 @@ export class LocalFileStore implements Store {
       data.outreach.push(row);
       this.write(data);
       return row;
+    });
+  }
+
+  private uploadPath(id: string) {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("bad image id");
+    return path.join(path.dirname(this.file), "uploads", id);
+  }
+
+  getPreviewByLead(leadId: string): Promise<Preview | null> {
+    return this.exclusive(() => this.read().previews.find((p) => p.leadId === leadId) ?? null);
+  }
+
+  getPreview(id: string): Promise<Preview | null> {
+    return this.exclusive(() => this.read().previews.find((p) => p.id === id) ?? null);
+  }
+
+  createPreview(input: { leadId: string; template: Template; content: PreviewContent }): Promise<Preview> {
+    return this.exclusive(() => {
+      const data = this.read();
+      if (!data.leads.some((l) => l.id === input.leadId)) throw new Error("Lead not found");
+      if (data.previews.some((p) => p.leadId === input.leadId)) throw new Error("This lead already has a preview");
+      const ts = this.now().toISOString();
+      const row: Preview = {
+        id: crypto.randomUUID(),
+        leadId: input.leadId,
+        slug: newSlug(),
+        template: input.template,
+        content: input.content,
+        status: "draft",
+        expiresAt: null,
+        viewCount: 0,
+        lastViewedAt: null,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      data.previews.push(row);
+      this.write(data);
+      return row;
+    });
+  }
+
+  savePreview(id: string, input: { template: Template; content: PreviewContent }): Promise<Preview | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const p = data.previews.find((x) => x.id === id);
+      if (!p) return null;
+      Object.assign(p, input, { updatedAt: this.now().toISOString() });
+      this.write(data);
+      return p;
+    });
+  }
+
+  setPreviewStatus(id: string, status: "draft" | "live", expiresAt: string | null): Promise<Preview | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const p = data.previews.find((x) => x.id === id);
+      if (!p) return null;
+      Object.assign(p, { status, expiresAt, updatedAt: this.now().toISOString() });
+      this.write(data);
+      return p;
+    });
+  }
+
+  addUpload(previewId: string, file: { mime: UploadMime; bytes: Buffer }): Promise<{ id: string }> {
+    return this.exclusive(() => {
+      const data = this.read();
+      if (!data.previews.some((p) => p.id === previewId)) throw new Error("Preview not found");
+      const id = crypto.randomUUID();
+      fs.mkdirSync(path.dirname(this.uploadPath(id)), { recursive: true });
+      fs.writeFileSync(this.uploadPath(id), file.bytes);
+      data.previewImages.push({ id, previewId, mime: file.mime });
+      this.write(data);
+      return { id };
+    });
+  }
+
+  getUpload(id: string): Promise<{ mime: UploadMime; bytes: Buffer } | null> {
+    return this.exclusive(() => {
+      const meta = this.read().previewImages.find((i) => i.id === id);
+      if (!meta || !fs.existsSync(this.uploadPath(id))) return null;
+      return { mime: meta.mime, bytes: fs.readFileSync(this.uploadPath(id)) };
+    });
+  }
+
+  deleteUpload(id: string): Promise<void> {
+    return this.exclusive(() => {
+      const data = this.read();
+      data.previewImages = data.previewImages.filter((i) => i.id !== id);
+      this.write(data);
+      fs.rmSync(this.uploadPath(id), { force: true });
+    });
+  }
+
+  // ---- public reader: live previews only ----
+
+  getPublicPreview(slug: string): Promise<PublicPreview | null> {
+    return this.exclusive(() => {
+      const p = this.read().previews.find((x) => x.slug === slug);
+      if (!p) return null;
+      const state = effectiveState(p, this.now());
+      if (state === "live") return { state: "live", template: p.template, content: p.content };
+      if (state === "expired") return { state: "expired" };
+      return null; // drafts are invisible
+    });
+  }
+
+  getPublicImage(slug: string, imageId: string): Promise<{ mime: UploadMime; bytes: Buffer } | null> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const p = data.previews.find((x) => x.slug === slug);
+      if (!p || effectiveState(p, this.now()) !== "live") return null;
+      const meta = data.previewImages.find((i) => i.id === imageId && i.previewId === p.id);
+      if (!meta || !fs.existsSync(this.uploadPath(meta.id))) return null;
+      return { mime: meta.mime, bytes: fs.readFileSync(this.uploadPath(meta.id)) };
+    });
+  }
+
+  recordView(slug: string): Promise<void> {
+    return this.exclusive(() => {
+      const data = this.read();
+      const p = data.previews.find((x) => x.slug === slug);
+      if (!p || effectiveState(p, this.now()) !== "live") return;
+      p.viewCount += 1;
+      p.lastViewedAt = this.now().toISOString();
+      this.write(data);
     });
   }
 
